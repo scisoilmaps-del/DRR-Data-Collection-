@@ -9635,11 +9635,8 @@ Have ready:
       }
       function downloadPDF() {
         saveInputs();
-        blobDownload(
-          farmDatasetFileName(exportDocumentBaseName() + ".pdf"),
-          makePdfReport(),
-          "application/pdf",
-        );
+        const date = annualIntakeDate();
+        blobDownload(annualIntakePdfName(date), makeAnnualIntakePdf(date), "application/pdf");
       }
       function safeFileName(name) {
         return (
@@ -10019,13 +10016,13 @@ endstream`)
         return pdf;
       }
 
-      function pdfItemsFromText(title, body) {
+      function pdfItemsFromText(title, body, sourceLabel = "Generated from SCI Farm Plan Document Builder") {
         let items = [];
         function add(type, text) {
           items.push({ type: type, text: pdfSafeText(text || "") });
         }
         add("title", title);
-        add("small", "Generated from SCI Farm Plan Document Builder");
+        add("small", sourceLabel);
         add("space", "");
         String(body || "")
           .split(/\r?\n/)
@@ -10046,7 +10043,10 @@ endstream`)
           });
         return items;
       }
-      function makeProfessionalPdf(title, body, headerLabel = "") {
+      function makeProfessionalPdf(title, body, headerLabel = "", reportStyle = {}) {
+        const logo = reportStyle.logo || { jpeg: SCI_LOGO_JPEG_B64, width: 2048, height: 836 };
+        const branded = Boolean(reportStyle.logo);
+        const logoWidth = branded ? 146 : 113;
         const pageW = 612,
           pageH = 792,
           marginL = 48,
@@ -10077,12 +10077,9 @@ endstream`)
           while (wpLines.length && !String(wpLines[0] || "").trim()) wpLines.shift();
           bodyForLayout = wpLines.join("\n");
         }
-        let raw = pdfItemsFromText(title, bodyForLayout),
-          laid = [];
-        if (isWhitePaper) {
-          // Remove the normal report title/generated-from banner. The legacy cover supplies both identity and edition.
-          raw = raw.filter((it, idx) => !(idx < 3 && (it.type === "title" || it.type === "small" || it.type === "space")));
-        }
+        const items = Array.isArray(body) ? body : pdfItemsFromText(title, bodyForLayout, reportStyle.sourceLabel);
+        const raw = !Array.isArray(body) && (isWhitePaper || branded) ? items.slice(3) : items;
+        const laid = [];
         let groupCounter = 0;
         raw.forEach((it) => {
           if (it.type === "space") {
@@ -10125,13 +10122,13 @@ endstream`)
             laid.push({ type: "wp-gap", text: "" });
         });
         let pages = [[]],
-          y = top;
+          y = branded ? 677 : top;
         function itemHeight(type, item = null) {
           if (type === "title") return 24;
           if (type === "subtitle") return 17;
           if (type === "section") {
             const lines = isWhitePaper && item && item.sectionLines ? item.sectionLines.length : 1;
-            return isWhitePaper ? 46 + Math.max(0, lines - 1) * 13 : 40;
+            return isWhitePaper ? 46 + Math.max(0, lines - 1) * 13 : (branded ? 29 : 40);
           }
           if (type === "space") return 7;
           if (type === "wp-gap") return 5;
@@ -10167,7 +10164,8 @@ endstream`)
           // Keep a section heading with at least one following line whenever possible.
           if (it.type === "section") {
             const next = laid[idx + 1];
-            const needed = h + (next ? itemHeight(next.type, next) : 0);
+            const needed = h + (next ? itemHeight(next.type, next) : 0)
+              + (branded && pages[pages.length - 1].length ? 8 : 0);
             if (y - needed < bottom) {
               pages.push([]);
               y = top;
@@ -10177,7 +10175,7 @@ endstream`)
             y = top;
           }
 
-          if (it.type === "section" && pages[pages.length - 1].length) y -= isWhitePaper ? 16 : 12;
+          if (it.type === "section" && pages[pages.length - 1].length) y -= isWhitePaper ? 16 : (branded ? 8 : 12);
           pages[pages.length - 1].push({ ...it, y: y });
           y -= itemHeight(it.type, it);
         }
@@ -10194,7 +10192,7 @@ endstream`)
         );
         let logoHex = "";
         try {
-          const logoBinary = atob(SCI_LOGO_JPEG_B64 || "");
+          const logoBinary = atob(logo.jpeg || "");
           let parts = [];
           for (let i = 0; i < logoBinary.length; i++)
             parts.push(logoBinary.charCodeAt(i).toString(16).padStart(2, "0"));
@@ -10204,7 +10202,7 @@ endstream`)
         }
         // Keep the PDF stream ASCII-safe so the embedded SCI logo renders reliably in browser-generated PDFs.
         const logoId = logoHex
-          ? add(`<< /Type /XObject /Subtype /Image /Width 2048 /Height 836 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${logoHex.length} >>
+          ? add(`<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${logoHex.length} >>
 stream
 ${logoHex}
 endstream`)
@@ -10239,8 +10237,12 @@ endstream`)
           // header, footer, and page frame
           stream += `0.12 0.35 0.20 rg 48 765 516 2 re f\n`;
           if (!isWhitePaper && pi === 0 && logoId) {
-            stream += `q 113 0 0 46 48 705 cm /Logo Do Q\n`;
+            stream += `q ${logoWidth} 0 0 ${logoWidth * logo.height / logo.width} 48 705 cm /Logo Do Q\n`;
             stream += `0.88 0.93 0.89 rg 48 694 516 1 re f\n`;
+          }
+          if (branded && pi === 0) {
+            stream += `0.12 0.35 0.20 rg BT /F2 18 Tf 220 729 Td (${pdfEscape(title)}) Tj ET\n`;
+            stream += `0.35 0.32 0.28 rg BT /F1 9 Tf 220 712 Td (${pdfEscape(reportStyle.sourceLabel)}) Tj ET\n`;
           }
           const bodyHeader = isWhitePaper
             ? "SCI Farm Plan Document Builder | Technical White Paper | September 2026"
@@ -10345,6 +10347,7 @@ endstream`)
           );
         });
         const catalogId = add(`<< /Type /Catalog /Pages ${pagesId} 0 R >>`);
+        const infoId = add(`<< /Title (${pdfEscape(title)}) >>`);
         let pdf = "%PDF-1.4\n",
           offsets = [0];
         objects.forEach((obj, i) => {
@@ -10355,8 +10358,146 @@ endstream`)
         pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
         for (let i = 1; i <= objects.length; i++)
           pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
-        pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xref}\n%%EOF`;
+        pdf += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R /Info ${infoId} 0 R >>\nstartxref\n${xref}\n%%EOF`;
         return pdf;
+      }
+
+      const ANNUAL_INTAKE_TITLE = "DRR+ Annual Data Intake";
+      const ANNUAL_INTAKE_LOGO = {
+        width: 566,
+        height: 177,
+        jpeg: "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",
+      };
+
+      function annualIntakeDate(now = new Date()) {
+        const month = String(now.getMonth() + 1).padStart(2, "0");
+        const day = String(now.getDate()).padStart(2, "0");
+        return `${now.getFullYear()}-${month}-${day}`;
+      }
+
+      function annualIntakePdfName(date) {
+        return `${ANNUAL_INTAKE_TITLE} ${date}.pdf`;
+      }
+
+      function annualIntakeItems(date) {
+        const f = state.farm;
+        const items = [];
+        const add = (type, text = "") => items.push({ type, text });
+        const section = (title) => {
+          add("space");
+          add("section", title);
+        };
+        add("body", `Exported ${date}`);
+        section("FARM DETAILS");
+        add("body", f.farmName || "Unnamed Farm");
+        const present = (value) => String(value ?? "").trim() !== "";
+        const join = (values) => values.filter(present).join(" | ");
+        const bullet = (label, value) => {
+          if (!present(value)) return;
+          const [first, ...rest] = String(value).trim().split(/\r\n?|\n/);
+          add("bullet", `${label} - ${first.trim()}`);
+          rest.forEach((line) => {
+            if (present(line)) add("detail", line.trim());
+            else add("space");
+          });
+        };
+
+        bullet("Planning year", effectivePlanningYear());
+        bullet("Contact", join([f.contactName, f.phone, f.email]));
+        bullet("Farm address", f.farmAddress);
+        bullet("Location", join([f.state, f.county, f.usdaZone && `USDA zone ${f.usdaZone}`]));
+        bullet("Farm size", join([present(f.totalAcres) ? `${f.totalAcres} acres` : "", present(f.totalFields) ? `${f.totalFields} fields` : ""]));
+        bullet("Farm goals", (f.goals || []).join(", "));
+        bullet("Farm notes", f.notes);
+
+        const riceRows = new Map(ricePracticesCsvRows().map(row => [row.cropNumber, row]));
+        state.crops.forEach((c, index) => {
+          const acres = cropAcres(c);
+          const boundaries = selectedBoundaryNames(c);
+          const start = items.length;
+          const name = c.name || `Crop ${index + 1}`;
+          const cropType = c.cropType === "Other" ? c.cropTypeOther : c.cropType;
+          section(`CROP ${index + 1}`);
+          add("body", join([name, cropType === name ? "" : cropType, acres > 0 ? `${fmt(acres)} acres` : ""]));
+          bullet("Fields", boundaries.join(", "));
+
+          if (state.cropPlanEnabled) cropPlannerEntries(c).forEach(({ entry, index: entryIndex }) => {
+            const fieldDates = c.separateFieldPlantingDates
+              ? Object.entries(entryFieldPlantingDates(c, entryIndex))
+                  .filter(([id, date]) => c.boundaryIds.map(String).includes(id) && present(date))
+                  .map(([id, date]) => `${boundaryName(id) || id} ${date}`)
+              : [];
+            const details = join([
+              entry.plantingDate && `Planted ${entry.plantingDate}`,
+              fieldDates.length ? `Planting by field ${fieldDates.join(", ")}` : "",
+              /cover crop/i.test(entry.title)
+                ? entry.terminationStyle && `Termination ${entry.terminationStyle}`
+                : entry.harvestDate && `Harvested ${entry.harvestDate}`,
+              present(entry.seedingRate) ? `${entry.seedingRate} ${entry.seedingRateUnit || ""}` : "",
+              entry.variety && `Variety ${entry.variety}`,
+            ]);
+            bullet(entry.title.replace(/ \((?:Optional|Required)\)$/i, ""), details);
+          });
+
+          if (state.tillageEnabled) {
+            const noTill = String(c.noTill) === "true" && c.noTillDrillUsed !== "Yes";
+            if (noTill) bullet("Tillage", "No-till");
+            else {
+              const rollup = tillageRollup(c);
+              if (rollup.eventCount) bullet("Tillage", `${rollup.eventCount} completed event(s) | Average gTIR ${fmt(rollup.cropAvg)}`);
+              c.tillageRows.filter(row => row.date || row.implement || row.tillageType || row.depthIn || row.notes)
+                .forEach(row => bullet("Tillage event", join([row.date, row.implement, row.tillageType, row.depthIn && `${row.depthIn} in depth`, row.notes])));
+            }
+          }
+
+          const rice = riceRows.get(index + 1);
+          if (rice) {
+            bullet("Rice planting", join([rice.plantingMethod, rice.seedType, present(rice.rowSpacingIn) ? `${rice.rowSpacingIn} in row spacing` : ""]));
+            bullet("Rice water regime", join([rice.inSeasonWaterRegime && `In-season ${rice.inSeasonWaterRegime}`, rice.preSeasonWaterRegime && `Pre-season ${rice.preSeasonWaterRegime}`]));
+            bullet("Pre-rice cover crops", rice.preRiceCoverCrops);
+            bullet("Rice harvest", join([
+              present(rice.harvestYieldPerAcre) ? `${rice.harvestYieldPerAcre} ${rice.harvestUnitPerAcre}` : "",
+              present(rice.totalHarvest) ? `Total ${riceHarvestTotalText(c)}` : "",
+              rice.harvestNotes,
+            ]));
+          }
+          if (items.length === start + 3 && !c.name && !c.cropType && !acres && !boundaries.length) {
+            items.length = start;
+          }
+        });
+
+        section("IRRIGATION");
+        if (!state.irrigationEnabled) {
+          add("body", "Irrigation skipped.");
+          bullet("Reason", state.skippedReasons.irrigation);
+        } else {
+          const firstRow = items.length;
+          state.crops.forEach((c, index) => c.irrigationRows.forEach(row => {
+            const gallons = irrigGallons(row);
+            const details = join([
+              row.method, row.pumpName, row.waterSource,
+              row.pumpGpm && `${row.pumpGpm} GPM`,
+              present(row.awdEvents) ? `${row.awdEvents} AWD events` : "",
+              gallons > 0 ? `${Math.round(gallons).toLocaleString()} gal/year` : "",
+              row.notes,
+            ]);
+            bullet(c.name || `Crop ${index + 1}`, details);
+          }));
+          if (items.length === firstRow) add("body", "No irrigation entries recorded.");
+        }
+
+        section("INPUTS & FARMER RECORDS");
+        inputsCommitmentsCsvRows().forEach(row => {
+          bullet(row.recordType, join([row.agreedToProvide ? "Agreed to provide" : "Agreement pending", row.notes]));
+        });
+        return items;
+      }
+
+      function makeAnnualIntakePdf(date) {
+        return makeProfessionalPdf(ANNUAL_INTAKE_TITLE, annualIntakeItems(date), "Delta Regen Rice+", {
+          sourceLabel: "Soil & Climate Initiative",
+          logo: ANNUAL_INTAKE_LOGO,
+        });
       }
 
       function makePdfReport() {
@@ -10997,14 +11138,13 @@ endstream`)
         return files;
       }
 
-      function datasets(transcriptBytes) {
+      function datasets(transcriptBytes, exportDate = annualIntakeDate()) {
         saveInputs();
         const datasetRows = {
           "00_farm_details.csv": [{ ...(state.farm || {}) }],
           "00_kml_boundaries.csv": kmlBoundaryRows(),
           "01_crop_planner.csv": rowsForSection("crop_planner"),
           "04_tillage_intensity.csv": tillageRowsForExport(),
-          "12_seven_sundays_attestation_and_transition.csv": sevenCsvRows(),
           "08_irrigation_log.csv": rowsForSection(
             "irrigation_log", state.irrigationEnabled, state.skippedReasons.irrigation,
           ),
@@ -11080,9 +11220,10 @@ endstream`)
           );
           d[transcriptName] = transcriptBytes;
         }
+        d[annualIntakePdfName(exportDate)] = makeAnnualIntakePdf(exportDate);
         return d;
       }
-      function buildRecoveryZipDatasets(transcriptBytes, originalError) {
+      function buildRecoveryZipDatasets(transcriptBytes, originalError, exportDate = annualIntakeDate()) {
         const files = {};
         const addText = (name, producer, fallbackText) => {
           try {
@@ -11104,7 +11245,6 @@ endstream`)
           ["08_irrigation_log.csv", "irrigation_log", () => rowsForSection(
             "irrigation_log", state.irrigationEnabled, state.skippedReasons.irrigation,
           )],
-          ["12_seven_sundays_attestation_and_transition.csv", "", sevenCsvRows],
           ["14_rice_practices.csv", "", ricePracticesCsvRows, RICE_PRACTICES_COLUMNS],
           ["15_input_record_commitments.csv", "", inputsCommitmentsCsvRows],
         ];
@@ -11134,11 +11274,18 @@ endstream`)
           );
           files[transcriptName] = transcriptBytes;
         }
+        let pdfRecoveryNote = "";
+        try {
+          files[annualIntakePdfName(exportDate)] = makeAnnualIntakePdf(exportDate);
+        } catch (error) {
+          console.error("ZIP recovery skipped the annual intake PDF", error);
+          pdfRecoveryNote = "\r\nAnnual intake PDF could not be generated. The PDF download can be retried from Export & Restore.";
+        }
         files[farmDatasetFileName("ZIP_EXPORT_RECOVERY_NOTE.txt")] =
           "The complete ZIP was generated using recovery mode after the standard export encountered an imported-data conversion error.\r\nOriginal error: " +
           (originalError && originalError.message
             ? originalError.message
-            : String(originalError));
+            : String(originalError)) + pdfRecoveryNote;
         return files;
       }
 
@@ -11204,13 +11351,14 @@ endstream`)
             return;
           }
         }
+        const exportDate = annualIntakeDate();
         let files;
         try {
-          files = datasets(transcriptBytes);
+          files = datasets(transcriptBytes, exportDate);
         } catch (datasetError) {
           console.error("Primary ZIP dataset preparation failed", datasetError);
           try {
-            files = buildRecoveryZipDatasets(transcriptBytes, datasetError);
+            files = buildRecoveryZipDatasets(transcriptBytes, datasetError, exportDate);
           } catch (recoveryError) {
             console.error("Recovery ZIP preparation failed", recoveryError);
             alert(
@@ -11887,45 +12035,15 @@ Thank you,`;
           }];
         });
       }
-      // Seven Sundays-specific collection: bound to the SAME saved state and Complete ZIP.
-      function sevenData() {
-        if (!state.sevenSundays || typeof state.sevenSundays !== 'object') state.sevenSundays = {};
-        const d=state.sevenSundays;
-        const defaults={growerYear:'1',entryLevel:'',track:'Transition',acknowledged:'',attestationDate:'',
-          desiccantOffLabel:'',harvest21Days:'',glyphosateTestingAcknowledged:'',
-          coverAcres:'',livingRootsPercent:'',nongoingCoverAcres:'',bareSoilBaseline:'',bareSoilCurrent:'',
-          designatedTraffic:'',residueBurning:'',inversionPlow:'',biodiversityActions:[],
-          farmerRecordsIPM:'',farmerRecordsNutrients:'',farmerRecordsInputs:'',inputReductionSummary:'',
-          soilSampleYear:'',soilSampleReference:'',siteVisitDate:'',engagementNotes:'',
-          transitionAction:'',transitionYear:'',advisor:'',economicOutcome:'',yieldOutcome:'',
-          progressNotes:'',nextSeasonAction:'',learningActivities:'',mentorNotes:''};
-        Object.entries(defaults).forEach(([k,v])=>{if(d[k]===undefined)d[k]=Array.isArray(v)?[]:v;});
-        return d;
-      }
-      function sevenInput(label,key,placeholder='') {
-        const d=sevenData(); return `<div class="field"><label>${esc(label)}</label><input data-bind="sevenSundays.${key}" value="${esc(d[key]||'')}" placeholder="${esc(placeholder)}"></div>`;
-      }
-      function sevenSelect(label,key,choices) {
-        const d=sevenData();return `<div class="field"><label>${esc(label)}</label><select data-bind="sevenSundays.${key}">${options(['',...choices],d[key])}</select></div>`;
-      }
-      function sevenText(label,key,placeholder='') {
-        const d=sevenData();return `<div class="field full"><label>${esc(label)}</label><textarea data-bind="sevenSundays.${key}" rows="3" placeholder="${esc(placeholder)}">${esc(d[key]||'')}</textarea></div>`;
-      }
-      function sevenMetricPreview(){
-        const d=sevenData(), acres=(state.crops||[]).reduce((sum,c)=>sum+cropAcres(c),0);
-        const cc=Number(d.coverAcres||0), percent=acres>0?(100*cc/acres):null;
-        return `<div class="note" style="margin:12px 0"><strong>Field-linked acreage:</strong> ${fmt(acres,1)} acres. <strong>Reported cover crops:</strong> ${esc(d.coverAcres||'Not entered')} acres${percent===null?'':` (${fmt(percent,1)}% of field-linked acreage)`}. <span class="small">Year 3 program target: cover crops on at least 60% of grower acres; confirm program-wide acreage scope before using this percentage for compliance.</span></div>`;
-      }
-      function sevenCsvRows(){
-        const d=sevenData();return [{...exportMeta(),...Object.fromEntries(Object.entries(d).filter(([k])=>k!=='biodiversityActions'))}];
-      }
-
       function sevenExportPage() {
         return `${stepBar()}<main class="page">
           <div class="card">
             <h2>Export &amp; Restore</h2>
-            <p>The Complete ZIP includes Farm Details, KML boundaries, Crop Planner, Tillage, Irrigation Log, Rice Practices, Inputs &amp; Farmer Records, and a restorable backup.</p>
-            <button type="button" class="btn" onclick="downloadZip()">Download Complete ZIP</button>
+            <p>Download a summary PDF or a Complete ZIP with the PDF, CSVs, uploaded KML boundaries, and a restorable backup.</p>
+            <div class="footer-nav">
+              <button type="button" class="btn" onclick="downloadPDF()">Download Annual Data Intake PDF</button>
+              <button type="button" class="btn ghost" onclick="downloadZip()">Download Complete ZIP</button>
+            </div>
           </div>
           ${resumeControls()}
           ${nav()}
