@@ -3183,7 +3183,7 @@
             r.grazedAcres = acreText(r.grazedAcres);
         });
       }
-      const COLLECTION_STEPS = [0, 1, 3, 6, 10, 18, 13, 19, 15];
+      const COLLECTION_STEPS = [0, 1, 3, 6, 19, 10, 18, 13, 15];
       function collectionNavNeighbor(step, dir) {
         const pos = COLLECTION_STEPS.indexOf(step);
         return COLLECTION_STEPS[Math.max(0, Math.min(COLLECTION_STEPS.length - 1, (pos < 0 ? 0 : pos) + dir))];
