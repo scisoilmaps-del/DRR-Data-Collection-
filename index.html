@@ -2122,6 +2122,22 @@
       .crop-year-switch button:not(.active){background:#fff;color:#111}
       @media(max-width:720px){.plan-mode-grid{grid-template-columns:1fr}.plan-mode-card{min-height:auto}}
     
+      .detailed-irrigation-log {
+        margin-top: 16px;
+      }
+      .detailed-irrigation-log > summary {
+        cursor: pointer;
+        font-weight: 750;
+      }
+      .detailed-irrigation-log > .help {
+        margin: 8px 0 12px;
+      }
+      .field-explanation summary {
+        cursor: pointer;
+      }
+      .field-explanation > div {
+        margin-top: 4px;
+      }
       .rice-harvest-inputs {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2176,7 +2192,7 @@
         "Irrigation Log",
         "Removed legacy biodiversity step",
         "Continuous Learning",
-        "NRCS Programs",
+        "Funding Opportunities",
         "Removed legacy progress page",
         "Export & Restore",
         "",
@@ -2778,7 +2794,7 @@
         nutrientEnabled: false,
         ipmEnabled: false,
         dieselEnabled: false,
-        irrigationEnabled: false,
+        irrigationEnabled: true,
         continuousImprovement: {
           ipm: { selections: [], other: "", plannedChange: "", cropsFields: "", cropSelections: [], boundaryIds: [], committed: false, noReductionReason: "" },
           nutrient: { selections: [], other: "", plannedChange: "", cropsFields: "", cropSelections: [], boundaryIds: [], benchmarkResults: "", extensionRecommendations: [], committed: false, noReductionReason: "" },
@@ -2870,6 +2886,7 @@
           people: [newLearningPerson()],
         },
         nrcsEnabled: false,
+        ampGrantEnabled: false,
         nrcsPracticeDetails: {},
         livestockRows: [newLivestockRow()],
         crops: [newCrop(1)],
@@ -3166,7 +3183,7 @@
             r.grazedAcres = acreText(r.grazedAcres);
         });
       }
-      const COLLECTION_STEPS = [0, 1, 3, 6, 10, 18, 19, 15];
+      const COLLECTION_STEPS = [0, 1, 3, 6, 10, 18, 13, 19, 15];
       function collectionNavNeighbor(step, dir) {
         const pos = COLLECTION_STEPS.indexOf(step);
         return COLLECTION_STEPS[Math.max(0, Math.min(COLLECTION_STEPS.length - 1, (pos < 0 ? 0 : pos) + dir))];
@@ -3287,6 +3304,16 @@
           c.cropPlanner.push({
             ...requiredRows.cropPlanner[c.cropPlanner.length],
           });
+        const riceCashCropIndex = isRiceCrop(c) ? cashCropEntryIndex(c) : -1;
+        c.cropPlanner.forEach((row, index) => {
+          const riceEntry = index === riceCashCropIndex && /cash crop/i.test(row.title);
+          row.plantingMethod ??= (riceEntry ? c.ricePractices?.plantingMethod : "") ?? "";
+          if (riceEntry) {
+            RICE_SEED_QUESTIONS.forEach(({ key }) => {
+              row[key] ??= c.ricePractices?.[key] ?? "";
+            });
+          }
+        });
         if (!["detailed", "simple"].includes(c.harvestEntryMode))
           c.harvestEntryMode = "detailed";
         c.isPerennial =
@@ -3590,22 +3617,31 @@
         }
         o[a[0]] = v;
       }
-      function options(arr, val) {
+      function options(arr, val, labels = {}) {
         return arr
           .map(
             (o) =>
-              `<option value="${esc(o)}" ${String(val ?? "") === String(o) ? "selected" : ""}>${esc(o || "Select")}</option>`,
+              `<option value="${esc(o)}" ${String(val ?? "") === String(o) ? "selected" : ""}>${esc(labels[o] || o || "Select")}</option>`,
           )
           .join("");
       }
       function field(label, path, type = "text", extra = {}) {
         let val = getPath(path) ?? "";
-        let cls = extra.cls || "";
-        if (type === "select")
-          return `<div class="field ${cls}"><label>${label}</label><select data-bind="${path}">${options(extra.options || [], val)}</select></div>`;
+        const cls = extra.cls || "";
+        const id = extra.id ? ` id="${esc(extra.id)}"` : "";
+        const labelFor = extra.id ? ` for="${esc(extra.id)}"` : "";
+        if (type === "select") {
+          const explanation = extra.explanation
+            ? `<details class="help field-explanation">
+                <summary>${esc(extra.explanation.title)}</summary>
+                <div>${esc(extra.explanation.text)}</div>
+              </details>`
+            : "";
+          return `<div class="field ${cls}"><label${labelFor}>${label}</label><select data-bind="${path}"${id}>${options(extra.options || [], val, extra.optionLabels)}</select>${explanation}</div>`;
+        }
         if (type === "textarea")
-          return `<div class="field ${cls}"><label>${label}</label><textarea data-bind="${path}" placeholder="${esc(extra.placeholder || "")}">${esc(val)}</textarea></div>`;
-        return `<div class="field ${cls}"><label>${label}</label><input data-bind="${path}" type="${type}" value="${esc(val)}" placeholder="${esc(extra.placeholder || "")}" ${extra.min ? `min="${extra.min}"` : ""} ${extra.max ? `max="${extra.max}"` : ""} ${extra.step ? `step="${extra.step}"` : ""}></div>`;
+          return `<div class="field ${cls}"><label${labelFor}>${label}</label><textarea data-bind="${path}"${id} placeholder="${esc(extra.placeholder || "")}">${esc(val)}</textarea></div>`;
+        return `<div class="field ${cls}"><label${labelFor}>${label}</label><input data-bind="${path}"${id} type="${type}" value="${esc(val)}" placeholder="${esc(extra.placeholder || "")}" ${extra.min ? `min="${extra.min}"` : ""} ${extra.max ? `max="${extra.max}"` : ""} ${extra.step ? `step="${extra.step}"` : ""}></div>`;
       }
 
       function storyTextarea(label, path, note, placeholder) {
@@ -4205,6 +4241,8 @@
         let count = 0;
         grouped.forEach((rs, c) => {
           if (section === "crop_planner") {
+            const previousEntries = new Map(c.cropPlanner.map(row => [keyNorm(row.title), row]));
+            const plantingKeys = ["plantingMethod", ...RICE_SEED_QUESTIONS.map(({ key }) => key)];
             c.cropPlanner = rs.map((r, i) => ({
               title:
                 rowVal(r, ["title", "Input Category", "Crop Stage", "stage"]) ||
@@ -4230,7 +4268,7 @@
                   "coverCrop",
                   "cashCrop",
                 ]) || "",
-              variety: rowVal(r, ["variety"]) || "",
+              variety: rowVal(r, ["variety", "blend"]),
               seedingRate:
                 rowVal(r, [
                   "seedingRate",
@@ -4270,6 +4308,14 @@
                 ]) || "",
               notes: rowVal(r, ["notes"]) || "",
             }));
+            c.cropPlanner.forEach((row, index) => {
+              const previous = previousEntries.get(keyNorm(row.title));
+              const headers = new Set(Object.keys(rs[index]).map(keyNorm));
+              plantingKeys.forEach(key => {
+                if (headers.has(keyNorm(key))) row[key] = rowVal(rs[index], [key]);
+                else if (previous?.[key] != null) row[key] = previous[key];
+              });
+            });
             count += rs.length;
           } else if (section === "harvest_log") {
             ensureHarvestSections(c);
@@ -5282,6 +5328,13 @@
       }
 
       const NRCS_PROGRAMS = ["", "EQIP", "CSP", "RPP", "EQIP CSP", "CRP"];
+      const NRCS_CONTRACT_STATUSES = ["", "Application pending", "Approved", "Active", "Completed", "Canceled", "Expired"];
+      const AMP_PARTNER_REFERENCE = "https://www.soilclimateinitiative.org/amppartnerprograms#partnerprograms";
+      const OTHER_AMP_PROGRAM = "Other AMP program";
+      const AMP_PROGRAMS = [
+        "", "Northeast Farmers Fund", "Elevated Foods", "Growing GRASS", "Rodale Institute Farm Fund", OTHER_AMP_PROGRAM,
+      ];
+      const AMP_APPLICATION_STATUSES = ["", "Not started", "In progress", "Submitted", "Awarded", "Not awarded", "Withdrawn"];
       function nrcsCodeList() {
         state.farm.nrcsCodes = Array.isArray(state.farm.nrcsCodes)
           ? state.farm.nrcsCodes
@@ -5398,19 +5451,95 @@
         let selected = nrcsCodeList();
         if (!selected.length)
           return `<div class="card skip"><strong>No NRCS practices selected.</strong><div class="help">Use the dropdown above to select codes, then assign Program and KML boundaries for each practice.</div></div>`;
-        return selected
-          .map((code, i) => {
-            let d = nrcsDetail(code);
-            return `<div class="card"><div class="section-title"><div><h3>NRCS Practice ${i + 1}</h3><div class="help">${esc(code)}</div></div><button type="button" class="btn danger" onclick="toggleNRCSCode('${jsq(code)}',false)">Remove</button></div><div class="input-grid"><div class="field"><label>Program</label><select onchange="setNRCSDetail('${jsq(code)}','program',this.value)">${options(NRCS_PROGRAMS, d.program || "")}</select></div>${nrcsBoundaryPicker(code)}<div class="field full"><label>Notes</label><textarea oninput="setNRCSDetail('${jsq(code)}','notes',this.value)" placeholder="Optional notes, contract info, practice status, or implementation context">${esc(d.notes || "")}</textarea></div></div></div>`;
-          })
-          .join("");
+        return selected.map((code, index) => {
+          const detail = nrcsDetail(code);
+          const id = domId(code);
+          const escapedCode = jsq(code);
+          return `<div class="card">
+            <div class="section-title">
+              <div><h3>NRCS Practice ${index + 1}</h3><div class="help">${esc(code)}</div></div>
+              <button type="button" class="btn danger" onclick="toggleNRCSCode('${escapedCode}',false)">Remove</button>
+            </div>
+            <div class="input-grid">
+              <div class="field">
+                <label for="nrcs-program-${id}">Program</label>
+                <select id="nrcs-program-${id}" onchange="setNRCSDetail('${escapedCode}','program',this.value)">
+                  ${options(NRCS_PROGRAMS, detail.program || "")}
+                </select>
+              </div>
+              <div class="field">
+                <label for="nrcs-contract-status-${id}">Contract Status (optional)</label>
+                <select id="nrcs-contract-status-${id}" onchange="setNRCSDetail('${escapedCode}','contractStatus',this.value)">
+                  ${options(NRCS_CONTRACT_STATUSES, detail.contractStatus || "")}
+                </select>
+              </div>
+              ${nrcsBoundaryPicker(code)}
+              <div class="field full">
+                <label for="nrcs-notes-${id}">Notes</label>
+                <textarea id="nrcs-notes-${id}" oninput="setNRCSDetail('${escapedCode}','notes',this.value)" placeholder="Optional notes, contract info, practice status, or implementation context">${esc(detail.notes || "")}</textarea>
+              </div>
+            </div>
+          </div>`;
+        }).join("");
       }
       function nrcsBox() {
-        return `<div class="nrcs-box full"><div class="zone-frost-head"><div><h4>NRCS Programs + Conservation Codes</h4><div class="help">Optional. Document NRCS participation, program, conservation practice/activity codes, and the KML field boundaries tied to each practice.</div></div></div><div class="input-grid">${field("NRCS Participation", "farm.nrcs", "select", { options: ["", "Yes", "No"] })}${nrcsCodePicker()}</div></div>`;
+        return `<div class="nrcs-box full"><div class="zone-frost-head"><div><h4>NRCS Programs + Conservation Codes</h4><div class="help">Optional. Document NRCS participation, program, conservation practice/activity codes, and the KML field boundaries tied to each practice.</div></div></div><div class="input-grid">${field("NRCS Participation", "farm.nrcs", "select", { id: "nrcs-participation", options: ["", "Yes", "No"] })}${nrcsCodePicker()}</div></div>`;
       }
-      function nrcsProgramsPage() {
-        return `${stepBar()}<main class="page"><div class="card"><div class="section-title"><div><h2>NRCS Programs <span class="small">optional</span></h2><div class="help">Use this optional section to document NRCS program participation and select boundaries from the uploaded KML for each selected NRCS practice.</div></div><button type="button" class="btn ${state.nrcsEnabled ? "secondary" : "ghost"}" onclick="saveInputs();state.nrcsEnabled=!state.nrcsEnabled;render()">${state.nrcsEnabled ? "Enabled" : "Skipped"}</button></div></div>${!state.nrcsEnabled ? `<div class="card skip"><strong>NRCS Programs skipped.</strong><div class="help">Turn on if the farm has NRCS/CRP program or practice records to document.</div></div>${nav(12, 14)}` : `${nrcsBox()}<div id="nrcsPracticeCards">${nrcsProgramRowsHTML()}</div>${nav(12, 14)}`}</main>`;
+      function fundingOpportunitiesPage() {
+        return `${stepBar()}<main class="page">
+          <div class="card"><h2>Funding Opportunities</h2></div>
+          <div class="card">
+            <div class="section-title">
+              <div>
+                <h3>NRCS Programs <span class="small">optional</span></h3>
+                <div class="help">Record NRCS participation, conservation practices, and their KML field boundaries.</div>
+              </div>
+              <button type="button" class="btn ${state.nrcsEnabled ? "ghost" : "secondary"}"
+                onclick="saveInputs();state.nrcsEnabled=!state.nrcsEnabled;render()">
+                ${state.nrcsEnabled ? "Skip NRCS" : "Enable NRCS"}
+              </button>
+            </div>
+          </div>
+          ${state.nrcsEnabled ? `${nrcsBox()}<div id="nrcsPracticeCards">${nrcsProgramRowsHTML()}</div>` : ""}
+          ${ampGrantCard()}
+          ${nav()}
+        </main>`;
       }
+
+      function ampGrantCard() {
+        return `<div class="card">
+          <div class="section-title">
+            <div>
+              <h3>AMP Grants <span class="small">optional</span></h3>
+              <a class="help" href="${AMP_PARTNER_REFERENCE}" target="_blank" rel="noopener noreferrer">View SCI’s AMP partner programs</a>
+            </div>
+            <button type="button" class="btn ${state.ampGrantEnabled ? "ghost" : "secondary"}"
+              onclick="saveInputs();state.ampGrantEnabled=!state.ampGrantEnabled;render()">
+              ${state.ampGrantEnabled ? "Skip AMP Grants" : "Enable AMP Grants"}
+            </button>
+          </div>
+          ${state.ampGrantEnabled ? `<div class="input-grid">
+            ${field("Program", "ampGrant.program", "select", { id: "amp-grant-program", options: AMP_PROGRAMS })}
+            ${state.ampGrant?.program === OTHER_AMP_PROGRAM
+              ? field("Other program name", "ampGrant.otherProgram", "text", { id: "amp-grant-other-program" })
+              : ""}
+            ${field("Application Status", "ampGrant.applicationStatus", "select", {
+              id: "amp-application-status", options: AMP_APPLICATION_STATUSES,
+            })}
+          </div>` : ""}
+        </div>`;
+      }
+
+      function ampGrantIntakeRow() {
+        if (!state.ampGrantEnabled) return null;
+        const { program = "", otherProgram = "", applicationStatus = "" } = state.ampGrant || {};
+        if (!program && !applicationStatus) return null;
+        return {
+          program: program === OTHER_AMP_PROGRAM ? otherProgram.trim() || program : program,
+          applicationStatus,
+        };
+      }
+
       function nrcsRowsNormalized() {
         let f = state.farm || {};
         let selected = nrcsCodeList();
@@ -5423,6 +5552,7 @@
             nrcsParticipation: f.nrcs || "",
             program: d.program || "",
             nrcsCode: code,
+            contractStatus: d.contractStatus || "",
             fieldBoundaries: (d.boundaryIds || [])
               .map(boundaryName)
               .filter(Boolean)
@@ -5430,6 +5560,16 @@
             notes: d.notes || "",
           };
         });
+      }
+
+      function nrcsHasIntakeData() {
+        return state.nrcsEnabled && (state.farm.nrcs || nrcsCodeList().length > 0);
+      }
+
+      function nrcsIntakeCsv() {
+        const practices = nrcsRowsNormalized();
+        const rows = practices.length ? practices : [{ nrcsParticipation: state.farm.nrcs }];
+        return sectionCsv(rows, SECTION_DATASET_COLUMNS.nrcs_programs, "nrcs_programs");
       }
 
       function acreChangePanel() {
@@ -5585,7 +5725,7 @@ ${acreChangePanel()}
         const res = [];
         doc.querySelectorAll("Placemark").forEach((pm, idx) => {
           const ne = pm.querySelector("name");
-          const name = ne ? ne.textContent.trim() : `Boundary ${idx + 1}`;
+          const name = ne?.textContent.trim() || `Boundary ${idx + 1}`;
           const polys = [];
           pm.querySelectorAll("Polygon").forEach((poly) => {
             const co =
@@ -5635,6 +5775,7 @@ ${acreChangePanel()}
           try {
             const kmlText = String(ev.target.result || "");
             const boundaries = parseKML(kmlText);
+            remapPracticeKmlBoundaries(boundaries);
             state.kmlFileContent = kmlText;
             state.kmlBoundaries = boundaries;
             state.farm.kmlFileName = file.name;
@@ -6041,29 +6182,71 @@ ${acreChangePanel()}
         state.activeCrop = Math.min(state.activeCrop, state.crops.length - 1);
         render();
       }
+      const PLANTING_METHODS = [
+        "", "Drilled", "Planted in rows", "Broadcast (ground)", "Broadcast (aerial)", "Transplanted", "Other",
+      ];
+      const RICE_PLANTING_METHODS = [
+        "", "Row rice (drilled)", "Broadcast rice (dry)", "Broadcast rice (water-seeded)", "Transplanted", "Other",
+      ];
+      const RICE_PLANTING_LABELS = {
+        "Row rice (drilled)": "Drill-seeded",
+        "Broadcast rice (dry)": "Dry broadcast",
+        "Broadcast rice (water-seeded)": "Flown on (water-seeded)",
+      };
+
+      const RICE_SEED_QUESTIONS = [
+        { key: "seedType", label: "Hybrid or conventional? *", type: "select",
+          options: ["", "Hybrid", "Conventional", "Both"] },
+        { key: "rowSpacingIn", label: "Row spacing (inches, if drilled)", type: "number", min: "0", step: "any" },
+      ];
+
+      function plantingMethodField(label, path, rice) {
+        const choices = rice ? RICE_PLANTING_METHODS : PLANTING_METHODS;
+        const savedMethod = getPath(path);
+        const options = savedMethod && !choices.includes(savedMethod)
+          ? [...choices, savedMethod]
+          : choices;
+        return field(label, path, "select", { id: path, options, optionLabels: RICE_PLANTING_LABELS });
+      }
+
       function cropPlanner() {
         const c = crop();
         if (!state.cropPlanEnabled)
           return `${stepBar()}<main class="page"><div class="card"><div class="section-title"><div><h2>Crop Planner <span class="small">not applicable</span></h2><div class="help">This section was selected as not applicable for this animal-only operation.</div></div><button type="button" class="btn ghost" onclick="saveInputs();state.cropPlanEnabled=true;state.skippedReasons.cropPlan='';render()">Enable Crop Planner</button></div></div>${skippedReasonBox("cropPlan", "Crop Planner")}${nav()}</main>`;
+        const cropPath = `crops.${state.activeCrop}`;
+        const cropTypeOptions = c.cropType && !CROP_TYPES.includes(c.cropType)
+          ? [...CROP_TYPES, c.cropType]
+          : CROP_TYPES;
         const entries = cropPlannerEntries(c).map(({ entry: e, index }) => {
-          const path = `crops.${state.activeCrop}.cropPlanner.${index}`;
+          const path = `${cropPath}.cropPlanner.${index}`;
+          const isCoverCrop = /cover crop/i.test(e.title);
+          const isRiceEntry = isRiceCrop(c) && /cash crop/i.test(e.title);
           return `<div class="entry-card">
             <div class="entry-header"><span>${esc(e.title)}</span></div>
             <div class="entry-body">
               ${field("Planting Date", path + ".plantingDate", "date")}
-              ${/cover crop/i.test(e.title)
+              ${plantingMethodField("Planting Method", path + ".plantingMethod", isRiceEntry)}
+              ${isCoverCrop
                 ? field("Termination Style", path + ".terminationStyle", "select", { options: TERM })
                 : field("Harvest Date", path + ".harvestDate", "date")}
               ${field("Seeding Rate", path + ".seedingRate", "number", { min: "0", step: "any" })}
               ${field("Seeding Rate Unit", path + ".seedingRateUnit", "select", { options: ["lb/ac", "Seeds/ac"] })}
-              ${field("Variety", path + ".variety")}
+              ${field(isCoverCrop ? "Blend" : "Variety", path + ".variety", "text", {
+                id: path + ".variety",
+                placeholder: isCoverCrop ? "e.g. cereal rye and vetch" : "",
+              })}
+              ${isRiceEntry ? intakeFields(RICE_SEED_QUESTIONS, path) : ""}
             </div>
           </div>`;
         }).join("");
         return `${stepBar()}<main class="page">
           <div class="card"><h2>Crop Planner</h2>
-            <div class="help">Choose a crop from Farm Details. Enter the planting date, seeding rate, and variety. Record the harvest date for the cash crop and the termination style for cover crops.</div>
+            <div class="help">Enter the planting date, planting method, and seeding rate. For cover crops, enter the blend and termination style. For cash crops, enter the variety and harvest date.</div>
             ${cropTabs()}
+            <div class="input-grid">
+              ${field("Crop Type", cropPath + ".cropType", "select", { id: cropPath + ".cropType", options: cropTypeOptions })}
+              ${c.cropType === "Other" ? field("Other Crop Type", cropPath + ".cropTypeOther", "text", { id: cropPath + ".cropTypeOther" }) : ""}
+            </div>
             ${entries}
           </div>
           ${c.boundaryIds.length ? cropPlannerFieldAssignmentPanel(c, state.activeCrop) : ""}
@@ -6295,9 +6478,271 @@ ${acreChangePanel()}
       function dieselActive() {
         return !!state.dieselEnabled || dieselHasRecords();
       }
+      const INTAKE_YES_NO = ["", "Yes", "No", "Unsure"];
+      const INTAKE_COUNT = { type: "number", min: "0", step: "1" };
+      const INTAKE_ACRES = { type: "number", min: "0", step: "any" };
+      const IRRIGATION_LEVELING_TYPES = [
+        { status: "Precision leveled", label: "Precision-leveled fields", fieldKey: "precisionLeveledFields", idKey: "precisionLeveledBoundaryIds" },
+        { status: "Zero-grade", label: "Zero-grade fields", fieldKey: "zeroGradeFields", idKey: "zeroGradeBoundaryIds" },
+      ];
+      const FARM_IRRIGATION_QUESTIONS = [
+        { key: "wellCount", label: "How many wells do you have?", ...INTAKE_COUNT },
+        { key: "pumpCount", label: "How many pumps do you have?", ...INTAKE_COUNT },
+        { key: "pumpsWithSpecs", label: "How many pumps do you have specs for?", ...INTAKE_COUNT },
+        { key: "flowMeters", label: "Do you have any flow meters?", type: "select", options: INTAKE_YES_NO },
+        { key: "pumpAge", label: "Roughly how old are the pumps?", placeholder: "Age or range in years" },
+        { key: "startComparedToNeighbors", label: "When do you start irrigating compared to your neighbors?", type: "select",
+          options: ["", "Earlier", "Around the same time", "Later", "Varies", "Unsure"] },
+        { key: "waterSources", label: "Any surface water, reservoirs, or tailwater recovery? *", type: "textarea",
+          placeholder: "List what you use or enter None" },
+        { key: "waterSavingTools", label: "What water-saving tools do you use? *", type: "checkbox-dropdown",
+          options: ["Computerized hole selection", "Soil moisture sensors", "Multiple-inlet rice irrigation", "Other", "None"],
+          placeholder: "Select tools", exclusiveChoice: "None" },
+        { key: "fieldLevelingStatus", label: "Are your fields precision leveled or zero-grade? *", type: "select",
+          options: ["", ...IRRIGATION_LEVELING_TYPES.map(({ status }) => status), "Both", "Neither", "Unsure"] },
+      ];
+      const METERED_SAMPLE_QUESTION = {
+        key: "meteredSampleInterest",
+        label: "If your equipment is suitable, would you join a small metered sample group? (optional)",
+        type: "select", options: INTAKE_YES_NO,
+      };
+      const CROP_IRRIGATION_QUESTIONS = [
+        { key: "wateringTiming", label: "When do you typically water this crop?", placeholder: "Months, growth stages, or time of day" },
+        { key: "wateringFrequency", label: "How often do you typically water this crop?", placeholder: "Typical interval or number of irrigations" },
+        { key: "estimatedAcreFeetApplied", label: "Estimated acre-feet applied per season, if known", ...INTAKE_ACRES },
+        { key: "irrigationMethods", label: "Irrigation methods for this crop *", type: "checkbox-dropdown",
+          options: ["Furrow", "Flood", "Pivot", "Polypipe", "Drip", "Sprinkler", "Other"] },
+      ];
+      const IRRIGATION_OVERVIEW_COLUMNS = [
+        "scope", "cropNumber", "cropName",
+        ...FARM_IRRIGATION_QUESTIONS.map(({ key }) => key),
+        "fieldLeveling", ...IRRIGATION_LEVELING_TYPES.map(({ fieldKey }) => fieldKey),
+        METERED_SAMPLE_QUESTION.key,
+        ...CROP_IRRIGATION_QUESTIONS.map(({ key }) => key),
+      ];
+
+      function intakeCheckboxDropdown(label, binding, {
+        options: choices, placeholder = "Select methods", exclusiveChoice = "", optionLabels,
+      }) {
+        const saved = getPath(binding);
+        const values = Array.isArray(saved)
+          ? saved
+          : String(saved ?? "").split(/[,;/+&\r\n]|\s+and\s+/i).map(value => value.trim()).filter(Boolean);
+        const selected = new Set(values.map(value =>
+          choices.find(choice => choice.toLowerCase() === value.toLowerCase()) || value,
+        ));
+        const available = optionLabels ? choices : [...new Set([...choices, ...selected])];
+        const optionLabel = value => optionLabels?.get(value) ?? value;
+        const selectedLabels = [...selected]
+          .filter(value => !optionLabels || optionLabels.has(value))
+          .map(optionLabel);
+        return `<div class="field boundary-picker">
+          <label id="${binding}-label">${label}</label>
+          <details data-checkbox-binding="${binding}" data-placeholder="${esc(placeholder)}"
+            data-exclusive-choice="${esc(exclusiveChoice)}" oninput="saveIntakeCheckboxDropdown(this, event.target)">
+            <summary aria-labelledby="${binding}-label ${binding}-selection">
+              <span aria-hidden="true">▾</span>
+              <span id="${binding}-selection" data-selection-summary>${esc(selectedLabels.join(", ") || placeholder)}</span>
+            </summary>
+            <div class="boundary-menu" role="group" aria-labelledby="${binding}-label">
+              <div class="boundary-list">${available.map(value => `
+                <label class="boundary-option">
+                  <input type="checkbox" value="${esc(value)}" data-option-label="${esc(optionLabel(value))}" ${selected.has(value) ? "checked" : ""}>
+                  <span>${esc(optionLabel(value))}</span>
+                </label>`).join("")}
+              </div>
+            </div>
+          </details>
+        </div>`;
+      }
+
+      function saveIntakeCheckboxDropdown(dropdown, changedInput) {
+        const { checkboxBinding, exclusiveChoice, placeholder } = dropdown.dataset;
+        const checkedInputs = Array.from(dropdown.querySelectorAll("input:checked"));
+        if (exclusiveChoice && changedInput?.checked) {
+          checkedInputs.forEach(input => {
+            if (input !== changedInput && (input.value === exclusiveChoice || changedInput.value === exclusiveChoice))
+              input.checked = false;
+          });
+        }
+        const selected = checkedInputs.filter(input => input.checked);
+        setPath(checkboxBinding, selected.map(input => input.value));
+        dropdown.querySelector("[data-selection-summary]").textContent =
+          selected.map(input => input.dataset?.optionLabel ?? input.value).join(", ") || placeholder;
+      }
+
+      function intakeFields(questions, path) {
+        return questions.map(({ key, label, type, ...extra }) => {
+          const binding = `${path}.${key}`;
+          return type === "checkbox-dropdown"
+            ? intakeCheckboxDropdown(label, binding, extra)
+            : field(label, binding, type, { ...extra, id: binding });
+        }).join("");
+      }
+
+      function farmIrrigationQuestions() {
+        return state.irrigationInfrastructure?.flowMeters === "Yes"
+          ? [...FARM_IRRIGATION_QUESTIONS, METERED_SAMPLE_QUESTION]
+          : FARM_IRRIGATION_QUESTIONS;
+      }
+
+      function activeIrrigationLevelingTypes() {
+        const status = state.irrigationInfrastructure?.fieldLevelingStatus;
+        return IRRIGATION_LEVELING_TYPES.filter(type => status === "Both" || status === type.status);
+      }
+
+      function remapPracticeKmlBoundaries(boundaries) {
+        const assignments = [
+          ...IRRIGATION_LEVELING_TYPES.map(({ idKey }) => [state.irrigationInfrastructure, idKey]),
+          ...Object.values(state.nrcsPracticeDetails || {}).map(detail => [detail, "boundaryIds"]),
+        ].filter(([record, key]) => Array.isArray(record?.[key]) && record[key].length);
+        if (!assignments.length) return;
+
+        // KML IDs are positional. Match the field itself when an upload changes that order.
+        const fieldKey = boundary => JSON.stringify([boundary.name, boundary.polygons]);
+        const previousKeys = new Map(state.kmlBoundaries.map(boundary => [String(boundary.id), fieldKey(boundary)]));
+        const nextIds = new Map();
+        boundaries.forEach(boundary => {
+          const key = fieldKey(boundary);
+          nextIds.set(key, nextIds.has(key) ? null : String(boundary.id));
+        });
+        assignments.forEach(([record, key]) => {
+          record[key] = record[key]
+            .map(id => nextIds.get(previousKeys.get(String(id))))
+            .filter(id => id != null);
+        });
+      }
+
+      function irrigationLevelingFields() {
+        const types = activeIrrigationLevelingTypes();
+        const boundaries = state.kmlBoundaries;
+        const path = "irrigationInfrastructure";
+        const notes = getPath(path + ".fieldLeveling");
+        const notesField = notes || (types.length && !boundaries.length)
+          ? field("Field leveling notes (optional)", path + ".fieldLeveling", "textarea", {
+              id: path + ".fieldLeveling", placeholder: "Enter field names or other details",
+            })
+          : "";
+        if (!types.length) return notesField;
+        if (!boundaries.length) {
+          return `<div class="field">
+            <label for="irrigation-leveling-kml">Field Boundary KML</label>
+            <input id="irrigation-leveling-kml" type="file" accept=".kml,application/vnd.google-earth.kml+xml"
+              onchange="saveInputs();handleKMLUpload(this.files[0])">
+            <div class="help">Upload a KML with field boundaries to select the applicable fields.</div>
+          </div>${notesField}`;
+        }
+        const optionLabels = new Map(boundaries.map(({ id, name }) => [String(id), name || `Boundary ${id}`]));
+        const options = [...optionLabels.keys()];
+        return types.map(({ idKey, label }) => intakeCheckboxDropdown(label, `${path}.${idKey}`, {
+          options, optionLabels, placeholder: "Select KML fields",
+        })).join("") + notesField;
+      }
+
+      function irrigationInfrastructureCard() {
+        return `<div class="card">
+          <h3>Water Infrastructure</h3>
+          <div class="input-grid">
+            ${intakeFields(farmIrrigationQuestions(), "irrigationInfrastructure")}
+            ${irrigationLevelingFields()}
+          </div>
+        </div>`;
+      }
+
+      function irrigationOverviewRows() {
+        if (!state.irrigationEnabled) return [];
+        const rows = [];
+        const answers = (questions, record) =>
+          Object.fromEntries(questions.map(({ key }) => {
+            const value = record?.[key] ?? "";
+            return [key, Array.isArray(value) ? value.join(", ") : value];
+          }));
+        const add = (identity, responses) => {
+          if (Object.values(responses).some(value => String(value).trim() !== "")) {
+            rows.push({
+              ...Object.fromEntries(IRRIGATION_OVERVIEW_COLUMNS.map(key => [key, ""])),
+              ...identity, ...responses,
+            });
+          }
+        };
+        const infrastructure = state.irrigationInfrastructure || {};
+        const leveledFields = Object.fromEntries(activeIrrigationLevelingTypes().map(({ idKey, fieldKey }) => {
+          const ids = Array.isArray(infrastructure[idKey]) ? infrastructure[idKey] : [];
+          return [fieldKey, ids.map(boundaryName).filter(Boolean).join("; ")];
+        }));
+        add({ scope: "Farm" }, {
+          ...answers(farmIrrigationQuestions(), infrastructure),
+          fieldLeveling: infrastructure.fieldLeveling || "",
+          ...leveledFields,
+        });
+        state.crops.forEach((c, index) => add(
+          { scope: "Crop", cropNumber: index + 1, cropName: c.name || `Crop ${index + 1}` },
+          answers(CROP_IRRIGATION_QUESTIONS, c.irrigationOverview),
+        ));
+        return rows;
+      }
+
+      function irrigationRowHasData(row, c) {
+        const boundaryAcres = selectedBoundaryAcres(c);
+        return Object.entries(row).some(([key, value]) => {
+          if (key === "cropPractice") return false;
+          if (key === "irrigatedAcres" && boundaryAcres > 0 && num(value) === roundAcres(boundaryAcres))
+            return false;
+          return String(value ?? "").trim() !== "";
+        });
+      }
+
+      function irrigationEntryCountText(c) {
+        const count = c.irrigationRows.filter(row => irrigationRowHasData(row, c)).length;
+        return count ? ` · ${count} ${count === 1 ? "entry" : "entries"}` : "";
+      }
+
+      function detailedIrrigationLog(c) {
+        const current = document.querySelector(".detailed-irrigation-log");
+        const isOpen = current?.dataset.cropIndex === String(state.activeCrop) && current.open;
+        return `<details class="detailed-irrigation-log" data-crop-index="${state.activeCrop}" ${isOpen ? "open" : ""}>
+          <summary>Detailed Irrigation Log <span class="small">optional<span data-irrigation-entry-count>${irrigationEntryCountText(c)}</span></span></summary>
+          <p class="help">Use this log if you have records for individual pumps or irrigation systems. Enter one row per pump or setup.</p>
+          ${csvUploadBox("irrigation_log", "Irrigation Log")}
+          <div class="section-title">
+            <div class="help">Choose Rice Farming to see rice irrigation methods.</div>
+            <button type="button" class="btn ghost" onclick="addRow('irrigationRows')">Add Irrigation Entry</button>
+          </div>
+          <div class="table-wrap responsive-stack irrigation-stack"><table><thead><tr><th>Crop / Practice Type</th><th>Water / Irrigation Method</th><th>Drainage Type</th><th>Irrigated Acres</th><th>Pump Name</th><th>Water Source</th><th>Pump / System GPM Fallback</th><th>Emitter GPM</th><th>Emitter Spacing ft</th><th>Drip Row Spacing ft</th><th>Sprinkler / Nozzle GPM</th><th>Sprinkler Spacing ft</th><th>Lateral / Tower Spacing ft</th><th>Min hrs / Cycle</th><th>Max hrs / Cycle</th><th>Min Cycles / Year</th><th>Max Cycles / Year</th><th>AWD Events</th><th class="calc-output">Gallons / Year</th><th class="calc-output">Acre-Feet / Year</th><th>Notes</th><th></th></tr></thead><tbody>${c.irrigationRows.map((r, i) => irrigationRow(r, i)).join("")}</tbody></table></div>
+        </details>`;
+      }
+
       function irrigationLog() {
-        let c = crop();
-        return `${stepBar()}<main class="page">${csvUploadBox("irrigation_log", "Irrigation Log")}<div class="card"><div class="section-title"><div><h2>Irrigation Log <span class="small">optional</span></h2><div class="help">Record irrigation by crop. Enable this log to enter details and export them in the Complete ZIP.</div></div><button type="button" class="btn ${state.irrigationEnabled ? "secondary" : "ghost"}" onclick="saveInputs();state.irrigationEnabled=!state.irrigationEnabled;render()">${state.irrigationEnabled ? "Enabled" : "Skipped"}</button></div></div>${!state.irrigationEnabled ? `${skippedReasonBox("irrigation", "Irrigation Log")}${nav(9, 11)}` : `<div class="crop-card"><div class="crop-head"><div class="field"><label>Crop Name</label><input data-bind="crops.${state.activeCrop}.name" value="${esc(c.name)}" placeholder="Corn, soybeans, rice..."></div><div class="field"><label>Crop Acres</label><input data-bind="crops.${state.activeCrop}.acres" type="number" min="0" step="0.01" value="${esc(cropAcreValue(c))}" placeholder="0"></div><div class="field"><label>Crop Fields</label><input data-bind="crops.${state.activeCrop}.fields" type="number" min="0" step="1" value="${esc(c.fields)}" placeholder="0" inputmode="numeric"></div></div>${cropTabs()}<div class="section-title"><div><h3>Irrigation Log</h3><div class="help">Choose Rice Farming for rice irrigation methods. Use one entry per pump or irrigation setup.</div></div><button type="button" class="btn ghost" onclick="addRow('irrigationRows')">Add Irrigation Entry</button></div><div class="table-wrap responsive-stack irrigation-stack"><table><thead><tr><th>Crop / Practice Type</th><th>Water / Irrigation Method</th><th>Drainage Type</th><th>Irrigated Acres</th><th>Pump Name</th><th>Water Source</th><th>Pump / System GPM Fallback</th><th>Emitter GPM</th><th>Emitter Spacing ft</th><th>Drip Row Spacing ft</th><th>Sprinkler / Nozzle GPM</th><th>Sprinkler Spacing ft</th><th>Lateral / Tower Spacing ft</th><th>Min hrs / Cycle</th><th>Max hrs / Cycle</th><th>Min Cycles / Year</th><th>Max Cycles / Year</th><th>AWD Events</th><th class="calc-output">Gallons / Year</th><th class="calc-output">Acre-Feet / Year</th><th>Notes</th><th></th></tr></thead><tbody>${c.irrigationRows.map((r, i) => irrigationRow(r, i)).join("")}</tbody></table></div></div>${nav(9, 11)}`}</main>`;
+        const c = crop();
+        const cropPath = `crops.${state.activeCrop}`;
+        return `${stepBar()}<main class="page">
+          <div class="card">
+            <div class="section-title">
+              <h2>Irrigation / Water Infrastructure</h2>
+              <button type="button" class="btn ghost" onclick="saveInputs();state.irrigationEnabled=!state.irrigationEnabled;render()">
+                ${state.irrigationEnabled ? "Skip Irrigation" : "Enable Irrigation"}
+              </button>
+            </div>
+          </div>
+          ${state.irrigationEnabled ? `
+            ${irrigationInfrastructureCard()}
+            <div class="crop-card">
+              <div class="crop-head">
+                ${field("Crop Name", cropPath + ".name", "text", { placeholder: "Corn, soybeans, rice..." })}
+                <div class="field"><label>Crop Acres</label><input data-bind="${cropPath}.acres" type="number" min="0" step="0.01" value="${esc(cropAcreValue(c))}" placeholder="0"></div>
+                ${field("Crop Fields", cropPath + ".fields", "number", { min: "0", step: "1", placeholder: "0" })}
+              </div>
+              ${cropTabs()}
+              <h3>Typical Irrigation for This Crop</h3>
+              <p class="help">Give a typical season or range. Timing and frequency may vary by year.</p>
+              <div class="input-grid">${intakeFields(CROP_IRRIGATION_QUESTIONS, cropPath + ".irrigationOverview")}</div>
+              ${detailedIrrigationLog(c)}
+            </div>` : `
+            ${skippedReasonBox("irrigation", "Irrigation")}
+            ${csvUploadBox("irrigation_log", "Irrigation Log")}
+          `}
+          ${nav(9, 11)}
+        </main>`;
       }
       function irrigationRow(r, i) {
         let methods =
@@ -8035,16 +8480,6 @@ ${acreChangePanel()}
           msg: "State, USDA growing zone, first frost, and last frost entered",
         });
         out.push({
-          ok: has(f.nrcs),
-          msg: "NRCS participation Yes/No selected",
-        });
-        if (f.nrcs === "Yes" || state.nrcsEnabled)
-          out.push({
-            ok:
-              (f.nrcsCodes || []).length > 0 || nrcsRowsNormalized().length > 0,
-            msg: "NRCS practice/program codes selected when NRCS participation is Yes",
-          });
-        out.push({
           ok: has(f.soilLabTesting),
           msg: "Soil lab testing status selected",
         });
@@ -8326,12 +8761,6 @@ ${acreChangePanel()}
               msg: `${c.name || "Crop"}: Diesel Log entry added or skip section disabled with reason`,
             });
           if (state.irrigationEnabled) {
-            out.push({
-              ok: c.irrigationRows.some(
-                (r) => has(r.method) || has(r.amount) || has(r.irrigatedAcres),
-              ),
-              msg: `${c.name || "Crop"}: Irrigation Log entry added or skip section disabled with reason`,
-            });
             c.irrigationRows.forEach((r) => {
               if (r.method === "Rain Fed Only")
                 out.push({
@@ -8762,7 +9191,7 @@ ${acreChangePanel()}
                 }),
               );
           if (state.irrigationEnabled)
-            c.irrigationRows.forEach((r) =>
+            c.irrigationRows.filter(r => irrigationRowHasData(r, c)).forEach((r) =>
               rows.push({
                 ...base,
                 section: "irrigation_log",
@@ -9269,12 +9698,13 @@ Have ready:
 [ ] Which fields those practices are tied to
 [ ] Any trainings, field days, webinars, advisor meetings, or learning events completed
 
-9. NRCS Programs
+9. Funding Opportunities (optional)
 Have ready:
 [ ] Whether the farm participates in NRCS programs
 [ ] Program name, if known: EQIP, CSP, RCPP, CRP, etc.
 [ ] NRCS practice codes, if known
 [ ] Which fields the practices are on
+[ ] AMP grant program and application status, if applicable
 `;
         blobDownload(
           "SCI Farm Plan Pre Call Checklist.pdf",
@@ -10427,14 +10857,18 @@ endstream`)
                   .filter(([id, date]) => c.boundaryIds.map(String).includes(id) && present(date))
                   .map(([id, date]) => `${boundaryName(id) || id} ${date}`)
               : [];
+            const isCoverCrop = /cover crop/i.test(entry.title);
             const details = join([
               entry.plantingDate && `Planted ${entry.plantingDate}`,
               fieldDates.length ? `Planting by field ${fieldDates.join(", ")}` : "",
-              /cover crop/i.test(entry.title)
+              isCoverCrop
                 ? entry.terminationStyle && `Termination ${entry.terminationStyle}`
                 : entry.harvestDate && `Harvested ${entry.harvestDate}`,
               present(entry.seedingRate) ? `${entry.seedingRate} ${entry.seedingRateUnit || ""}` : "",
-              entry.variety && `Variety ${entry.variety}`,
+              entry.variety && `${isCoverCrop ? "Blend" : "Variety"} ${entry.variety}`,
+              entry.plantingMethod && !(isRiceCrop(c) && /cash crop/i.test(entry.title))
+                ? `Planting method ${RICE_PLANTING_LABELS[entry.plantingMethod] || entry.plantingMethod}`
+                : "",
             ]);
             bullet(entry.title.replace(/ \((?:Optional|Required)\)$/i, ""), details);
           });
@@ -10452,9 +10886,19 @@ endstream`)
 
           const rice = riceRows.get(index + 1);
           if (rice) {
-            bullet("Rice planting", join([rice.plantingMethod, rice.seedType, present(rice.rowSpacingIn) ? `${rice.rowSpacingIn} in row spacing` : ""]));
+            bullet("Current rice varieties", rice.currentVarieties);
+            bullet("Rice varieties of interest", rice.desiredVarieties);
+            bullet("Row rice acres", rice.rowRiceAcres);
+            bullet("Flood rice acres", rice.floodRiceAcres);
+            bullet("Rice planting", join([RICE_PLANTING_LABELS[rice.plantingMethod] || rice.plantingMethod, rice.seedType, present(rice.rowSpacingIn) ? `${rice.rowSpacingIn} in row spacing` : ""]));
             bullet("Rice water regime", join([rice.inSeasonWaterRegime && `In-season ${rice.inSeasonWaterRegime}`, rice.preSeasonWaterRegime && `Pre-season ${rice.preSeasonWaterRegime}`]));
+            bullet("Rice drain timing", rice.drainTiming);
+            bullet("Rice straw management", rice.strawManagement);
             bullet("Pre-rice cover crops", rice.preRiceCoverCrops);
+            bullet("Post-rice cover crops", rice.postRiceCoverCrops);
+            bullet("Crawfish in rotation", rice.crawfishRotation);
+            bullet("Ratoon crop", rice.ratoonCrop);
+            bullet("Rice buyer or mill", rice.buyerOrMill);
             bullet("Rice harvest", join([
               present(rice.harvestYieldPerAcre) ? `${rice.harvestYieldPerAcre} ${rice.harvestUnitPerAcre}` : "",
               present(rice.totalHarvest) ? `Total ${riceHarvestTotalText(c)}` : "",
@@ -10472,7 +10916,30 @@ endstream`)
           bullet("Reason", state.skippedReasons.irrigation);
         } else {
           const firstRow = items.length;
-          state.crops.forEach((c, index) => c.irrigationRows.forEach(row => {
+          const overviewRows = irrigationOverviewRows();
+          const infrastructure = overviewRows.find(row => row.scope === "Farm");
+          if (infrastructure) {
+            bullet("Wells", infrastructure.wellCount);
+            bullet("Pumps", infrastructure.pumpCount);
+            bullet("Pumps with specs", infrastructure.pumpsWithSpecs);
+            bullet("Flow meters", infrastructure.flowMeters);
+            bullet("Approximate pump age", infrastructure.pumpAge);
+            bullet("Irrigation start compared with neighbors", infrastructure.startComparedToNeighbors);
+            bullet("Surface water, reservoirs, and tailwater recovery", infrastructure.waterSources);
+            bullet("Water-saving tools", infrastructure.waterSavingTools);
+            bullet("Field leveling", infrastructure.fieldLevelingStatus);
+            bullet("Precision-leveled fields", infrastructure.precisionLeveledFields);
+            bullet("Zero-grade fields", infrastructure.zeroGradeFields);
+            bullet("Field leveling notes", infrastructure.fieldLeveling);
+            bullet("Interest in metered sample group", infrastructure.meteredSampleInterest);
+          }
+          overviewRows.filter(row => row.scope === "Crop").forEach(row => {
+            bullet(`${row.cropName} irrigation methods`, row.irrigationMethods);
+            bullet(`${row.cropName} typical watering timing`, row.wateringTiming);
+            bullet(`${row.cropName} typical watering frequency`, row.wateringFrequency);
+            bullet(`${row.cropName} estimated acre-feet per season`, row.estimatedAcreFeetApplied);
+          });
+          state.crops.forEach((c, index) => c.irrigationRows.filter(row => irrigationRowHasData(row, c)).forEach(row => {
             const gallons = irrigGallons(row);
             const details = join([
               row.method, row.pumpName, row.waterSource,
@@ -10484,6 +10951,26 @@ endstream`)
             bullet(c.name || `Crop ${index + 1}`, details);
           }));
           if (items.length === firstRow) add("body", "No irrigation entries recorded.");
+        }
+
+        const ampGrant = ampGrantIntakeRow();
+        const hasNrcs = nrcsHasIntakeData();
+        if (hasNrcs || ampGrant) {
+          section("FUNDING OPPORTUNITIES");
+          if (hasNrcs) {
+            bullet("NRCS participation", f.nrcs);
+            nrcsRowsNormalized().forEach(row => {
+              const details = join([
+                row.program, row.contractStatus && `Contract status ${row.contractStatus}`, row.fieldBoundaries, row.notes,
+              ]);
+              if (details) bullet(row.nrcsCode, details);
+              else add("body", row.nrcsCode);
+            });
+          }
+          if (ampGrant) {
+            bullet("AMP grant program", ampGrant.program);
+            bullet("AMP application status", ampGrant.applicationStatus);
+          }
         }
 
         section("INPUTS & FARMER RECORDS");
@@ -10528,7 +11015,7 @@ endstream`)
           "- Irrigation",
           "- Biodiversity",
           "- Continuous Learning",
-          "- NRCS Programs",
+          "- Funding Opportunities (NRCS Programs and AMP Grants)",
           "- Continuous Improvement",
           "- Roll Up",
           "- Export.",
@@ -10674,8 +11161,9 @@ endstream`)
       const SECTION_DATASET_COLUMNS = {
         crop_planner: [
           "cropName", "cropType", "acres", "fieldBoundaries", "title",
-          "plantingDate", "fieldPlantingDates", "harvestDate", "terminationStyle", "seedingRate",
-          "seedingRateUnit", "variety", "status", "notes",
+          "plantingDate", "plantingMethod", "seedType", "rowSpacingIn", "fieldPlantingDates",
+          "harvestDate", "terminationStyle", "seedingRate",
+          "seedingRateUnit", "variety", "crop", "status", "notes",
         ],
         harvest_log: [
           "cropName", "harvestEntryMode", "harvestPeriod", "yieldAcre", "unit",
@@ -10709,7 +11197,7 @@ endstream`)
           "emitterGpm", "emitterSpacing", "rowSpacing", "sprinklerGpm",
           "sprinklerSpacing", "lateralSpacing", "minHours", "maxHours", "minCycles",
           "maxCycles", "awdEvents", "effectiveFlowRateUsedGpm", "gallons", "acreFeet",
-          "notes", "status", "reason",
+          "notes", "status", "reason", "note",
         ],
         living_root_index: [
           "cropName", "lri", "bareSoilPct"
@@ -10740,11 +11228,7 @@ endstream`)
           "applicableCropsOrFields", "committedToChanges",
           "benchmarkResults", "calculatedPracticeSummary", "status"
         ],
-        nrcs_programs: [
-          "programName", "practiceCode", "practiceName", "contractNumber",
-          "fieldBoundaries", "plannedOrApplied", "plannedDate", "appliedDate",
-          "acres", "notes", "status"
-        ]
+        nrcs_programs: ["nrcsParticipation", "program", "nrcsCode", "contractStatus", "fieldBoundaries", "notes"]
       };
 
       function sectionOnlyRows(rows, sectionName = "") {
@@ -11148,6 +11632,7 @@ endstream`)
           "08_irrigation_log.csv": rowsForSection(
             "irrigation_log", state.irrigationEnabled, state.skippedReasons.irrigation,
           ),
+          "08b_irrigation_overview.csv": irrigationOverviewRows(),
           "14_rice_practices.csv": ricePracticesCsvRows(),
           "15_input_record_commitments.csv": inputsCommitmentsCsvRows(),
         };
@@ -11166,6 +11651,7 @@ endstream`)
           "06_ipm_plan.csv": ["status", "reason", "note"],
           "07_diesel_log.csv": ["status", "reason", "note"],
           "08_irrigation_log.csv": ["status", "reason", "note"],
+          "08b_irrigation_overview.csv": IRRIGATION_OVERVIEW_COLUMNS,
           "14_rice_practices.csv": RICE_PRACTICES_COLUMNS,
           "10_continuous_learning.csv": ["status", "note"],
           "11_continuous_improvement.csv": ["status", "note"],
@@ -11184,7 +11670,7 @@ endstream`)
               exportRows = sectionStatusRows(dieselActive(), (state.skippedReasons || {}).diesel || "");
             else if (datasetName === "08_irrigation_log.csv")
               exportRows = sectionStatusRows(state.irrigationEnabled, (state.skippedReasons || {}).irrigation || "");
-            else if (datasetName === "14_rice_practices.csv") exportRows = [];
+            else if (datasetName === "08b_irrigation_overview.csv" || datasetName === "14_rice_practices.csv") exportRows = [];
             else exportRows = [{ status: "Enabled", note: "No entries recorded" }];
           }
           const sectionNameByFile = {
@@ -11220,6 +11706,9 @@ endstream`)
           );
           d[transcriptName] = transcriptBytes;
         }
+        if (nrcsHasIntakeData()) d[farmDatasetFileName("13_nrcs_programs.csv")] = nrcsIntakeCsv();
+        const ampGrant = ampGrantIntakeRow();
+        if (ampGrant) d[farmDatasetFileName("13b_amp_grants.csv")] = sectionCsv([ampGrant]);
         d[annualIntakePdfName(exportDate)] = makeAnnualIntakePdf(exportDate);
         return d;
       }
@@ -11245,6 +11734,7 @@ endstream`)
           ["08_irrigation_log.csv", "irrigation_log", () => rowsForSection(
             "irrigation_log", state.irrigationEnabled, state.skippedReasons.irrigation,
           )],
+          ["08b_irrigation_overview.csv", "", irrigationOverviewRows, IRRIGATION_OVERVIEW_COLUMNS],
           ["14_rice_practices.csv", "", ricePracticesCsvRows, RICE_PRACTICES_COLUMNS],
           ["15_input_record_commitments.csv", "", inputsCommitmentsCsvRows],
         ];
@@ -11273,6 +11763,21 @@ endstream`)
               "Call_Transcript.docx",
           );
           files[transcriptName] = transcriptBytes;
+        }
+        if (nrcsHasIntakeData()) {
+          addText(
+            farmDatasetFileName("13_nrcs_programs.csv"),
+            nrcsIntakeCsv,
+            "status,note\r\nRecovery export,Section could not be converted",
+          );
+        }
+        const ampGrant = ampGrantIntakeRow();
+        if (ampGrant) {
+          addText(
+            farmDatasetFileName("13b_amp_grants.csv"),
+            () => sectionCsv([ampGrant]),
+            "status,note\r\nRecovery export,Section could not be converted",
+          );
         }
         let pdfRecoveryNote = "";
         try {
@@ -11928,23 +12433,42 @@ Thank you,`;
         "AWD (multiple aerations)", "Aerobic (upland)",
       ];
       const RICE_QUESTIONS = [
-        { key: "plantingMethod", label: "How was the rice planted?", type: "select",
-          options: ["", "Row rice (drilled)", "Broadcast rice (dry)", "Broadcast rice (water-seeded)", "Other"] },
-        { key: "seedType", label: "What seed type did you use?", type: "select",
-          options: ["", "Hybrid", "Conventional"] },
-        { key: "rowSpacingIn", label: "Row spacing (inches, if drilled)", type: "number", min: "0", step: "any" },
-        { key: "inSeasonWaterRegime", label: "What was the in-season water regime?", type: "select",
-          options: RICE_WATER_REGIMES },
+        { key: "inSeasonWaterRegime", label: "How do you manage flooding in season? *", type: "select",
+          options: [...RICE_WATER_REGIMES, "Intermittent furrow irrigation", "Other"],
+          optionLabels: {
+            "AWD (single aeration)": "Alternate wetting and drying (single aeration)",
+            "AWD (multiple aerations)": "Alternate wetting and drying (multiple aerations)",
+          } },
         { key: "preSeasonWaterRegime", label: "What was the pre-season water regime?", type: "select",
           options: [...RICE_WATER_REGIMES, "Dry"] },
         { key: "preRiceCoverCrops", label: "Which cover crops grew before rice?", type: "text",
           placeholder: "List species or enter None" },
       ];
 
+      const RICE_INTAKE_QUESTIONS = [
+        { key: "desiredVarieties", label: "What rice varieties would you like to grow?" },
+        { key: "rowRiceAcres", label: "Row rice acres", ...INTAKE_ACRES },
+        { key: "floodRiceAcres", label: "Flood rice acres", ...INTAKE_ACRES },
+        { key: "drainTiming", label: "When do you drain the rice fields? *", placeholder: "Typical dates, growth stages, or time before harvest" },
+        { key: "strawManagement", label: "How do you manage rice straw?", type: "textarea",
+          placeholder: "Burn, roll, winter flood, work it in, or other practices" },
+        { key: "postRiceCoverCrops", label: "Do you establish covers after rice? What do you plant and how?", type: "textarea",
+          placeholder: "Species and establishment method, or enter None" },
+        { key: "crawfishRotation", label: "Do you raise crawfish in rotation with rice?", type: "select", options: INTAKE_YES_NO },
+        { key: "ratoonCrop", label: "Do you grow a ratoon crop? *", type: "select", options: INTAKE_YES_NO,
+          explanation: {
+            title: "What is a ratoon crop?",
+            text: "A ratoon rice crop is a second harvest that regrows from the stubble and roots left after the first rice harvest, without replanting.",
+          } },
+        { key: "buyerOrMill", label: "Who buys or mills your rice? *" },
+      ];
+
       const RICE_PRACTICES_COLUMNS = [
-        "cropNumber", "cropName", "fieldBoundaries", ...RICE_QUESTIONS.map(({ key }) => key),
+        "cropNumber", "cropName", "fieldBoundaries", "plantingMethod",
+        ...RICE_SEED_QUESTIONS.map(({ key }) => key), ...RICE_QUESTIONS.map(({ key }) => key),
         "harvestYieldPerAcre", "harvestUnitPerAcre", "harvestAcres",
         "totalHarvest", "harvestUnit", "harvestNotes",
+        "currentVarieties", ...RICE_INTAKE_QUESTIONS.map(({ key }) => key),
       ];
 
       function isRiceCrop(c) {
@@ -11991,23 +12515,63 @@ Thank you,`;
         </div>`;
       }
 
+      const RICE_COVER_STAGES = {
+        preRiceCoverCrops: /^\s*pre(?:[-\s]|season|plant)/i,
+        postRiceCoverCrops: /^\s*post(?:[-\s]|harvest|season)/i,
+      };
+
+      function riceCoverFromPlanner(c, key) {
+        const stage = RICE_COVER_STAGES[key];
+        if (!stage || !state.cropPlanEnabled) return "";
+        return c.cropPlanner
+          .filter(row => /cover crop/i.test(row.title) && stage.test(row.title))
+          .map(row => {
+            const names = [row.crop, row.variety].map(value => String(value ?? "").trim()).filter(Boolean);
+            const blend = [...new Set(names)].join(" / ");
+            const method = key === "postRiceCoverCrops" && row.plantingMethod;
+            return [blend, method && (RICE_PLANTING_LABELS[method] || method)].filter(Boolean).join(" — ");
+          })
+          .filter(Boolean)
+          .join("; ");
+      }
+
+      function ricePracticeFields(c, index) {
+        const path = `crops.${index}.ricePractices`;
+        return [...RICE_QUESTIONS, ...RICE_INTAKE_QUESTIONS].map(question => {
+          const fromPlanner = riceCoverFromPlanner(c, question.key);
+          if (!fromPlanner) return intakeFields([question], path);
+          const id = `${path}.${question.key}`;
+          return `<div class="field">
+            <label for="${id}">${question.label}</label>
+            <output id="${id}" class="readonly">${esc(fromPlanner)}</output>
+            <div class="help">From Crop Planner</div>
+          </div>`;
+        }).join("");
+      }
+
       function ricePracticesPage() {
         const cards = state.crops.map((c, index) => {
           if (!isRiceCrop(c)) return "";
           const boundaries = selectedBoundaryNames(c).join(", ");
+          const cashCropPath = `crops.${index}.cropPlanner.${cashCropEntryIndex(c)}`;
           return `<div class="card">
             <h3>${esc(c.name || "Crop " + (index + 1))}</h3>
             ${boundaries ? `<div class="help">${esc(boundaries)}</div>` : ""}
             <div class="input-grid">
-              ${RICE_QUESTIONS.map(({ key, label, type, ...extra }) =>
-                field(label, `crops.${index}.ricePractices.${key}`, type, extra)).join("")}
+              ${intakeFields(
+                [{ key: "variety", label: "What rice varieties do you grow now?" }],
+                cashCropPath,
+              )}
+              ${plantingMethodField("How do you seed this rice?", cashCropPath + ".plantingMethod", true)}
+              ${intakeFields(RICE_SEED_QUESTIONS, cashCropPath)}
+              ${ricePracticeFields(c, index)}
             </div>
             ${riceHarvestFields(c, index)}
           </div>`;
         }).join("");
         return `${stepBar()}<main class="page">
           <div class="card"><h2>Rice Practices</h2>
-            <p class="help">Describe planting and water management for each rice crop. Enter dates, seeding rate, and variety in Crop Planner, and pump and water-use details in Irrigation Log.</p>
+            <p class="help">Rice varieties, planting method, seed type, and row spacing are shared with Crop Planner. Cover crop answers fill in from Crop Planner when details are available.</p>
             ${cards ? "" : '<button type="button" class="btn ghost" data-go-step="1">Set crop type to Rice in Farm Details</button>'}
           </div>
           ${cards}
@@ -12018,6 +12582,7 @@ Thank you,`;
       function ricePracticesCsvRows() {
         return state.crops.flatMap((c, index) => {
           if (!isRiceCrop(c)) return [];
+          const cashCrop = c.cropPlanner[cashCropEntryIndex(c)] || {};
           const acres = cropAcres(c);
           const total = riceHarvestTotal(c, acres);
           return [{
@@ -12025,13 +12590,18 @@ Thank you,`;
             cropNumber: index + 1,
             cropName: c.name || "Crop " + (index + 1),
             fieldBoundaries: selectedBoundaryNames(c).join("; "),
-            ...Object.fromEntries(RICE_QUESTIONS.map(({ key }) => [key, c.ricePractices?.[key] ?? ""])),
+            plantingMethod: cashCrop.plantingMethod ?? "",
+            seedType: cashCrop.seedType ?? "",
+            rowSpacingIn: cashCrop.rowSpacingIn ?? "",
+            ...Object.fromEntries(RICE_QUESTIONS.map(({ key }) => [key, riceCoverFromPlanner(c, key) || c.ricePractices?.[key] || ""])),
             harvestYieldPerAcre: c.simpleHarvest.yieldPerAcre,
             harvestUnitPerAcre: c.simpleHarvest.unitPerAcre,
             harvestAcres: acres || "",
             totalHarvest: total ?? "",
             harvestUnit: total === null ? "" : c.simpleHarvest.unitPerAcre.replace(/\/ac$/, ""),
             harvestNotes: c.simpleHarvest.notes,
+            currentVarieties: cashCrop.variety ?? "",
+            ...Object.fromEntries(RICE_INTAKE_QUESTIONS.map(({ key }) => [key, riceCoverFromPlanner(c, key) || c.ricePractices?.[key] || ""])),
           }];
         });
       }
@@ -12063,7 +12633,7 @@ Thank you,`;
         irrigationLog,
         null,
         continuousLearningPage,
-        nrcsProgramsPage,
+        fundingOpportunitiesPage,
         sevenExportPage,
         sevenExportPage,
         null,
@@ -12145,6 +12715,8 @@ Thank you,`;
         const tr = el.closest("tr");
         tr.querySelector(".gallons-year").textContent = Math.round(gallons).toLocaleString();
         tr.querySelector(".acrefeet-year").textContent = fmt(gallons / 325851, 3);
+        const count = document.querySelector("[data-irrigation-entry-count]");
+        if (count) count.textContent = irrigationEntryCountText(crop());
       }
       function handleBoundInput(event) {
         const el = event.currentTarget;
